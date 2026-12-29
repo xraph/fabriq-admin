@@ -8,3 +8,7 @@ dist
 .fix-report.md
 .p*-report.md
 docs/superpowers/*
+
+# local parallel agent worktrees
+/.worktrees/
+/.claude/
