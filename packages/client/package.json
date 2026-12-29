@@ -13,6 +13,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "test": "node --test test/client.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   }
