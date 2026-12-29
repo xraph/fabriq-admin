@@ -19,6 +19,8 @@
     "@fabriq-ai/client": "workspace:*"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/store.test.ts test/hooks.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   }
 }

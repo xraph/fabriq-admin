@@ -490,3 +490,168 @@ test("FabriqClient supports string altitude, recall format, and reground()", asy
   assert.equal(delta.unchanged, 3);
   assert.deepEqual(delta.deleted, ["digest:0:note:old"]);
 });
+
+test("LiveWindow deduplicates enter when only row.id is present", () => {
+  const win = new LiveWindow<{ id: string; name: string }>();
+  assert.equal(win.apply({ op: "enter", version: 1, new_index: 0, row: { id: "r1", name: "One" } }), true);
+  assert.equal(win.apply({ op: "enter", version: 1, new_index: 0, row: { id: "r1", name: "One" } }), false);
+  assert.equal(win.rows.length, 1);
+  assert.equal(win.rows[0]?.aggId, "r1");
+
+  assert.equal(win.apply({ op: "update", version: 2, row: { id: "r1", name: "Two" } }), true);
+  assert.equal(win.rows[0]?.data.name, "Two");
+  assert.equal(win.apply({ op: "leave", row: { id: "r1", name: "Two" } }), true);
+  assert.equal(win.rows.length, 0);
+});
+
+test("FabriqClient subscribe flushes EOF frame, reconciles delta.id optimistic overlay, rejects, and reconnects", async () => {
+  const seenLastEventIds: (string | null)[] = [];
+  let call = 0;
+
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    const h = new Headers(init?.headers);
+    seenLastEventIds.push(h.get("last-event-id"));
+    call++;
+    if (call === 1) {
+      // Final SSE frame omits trailing \n\n before EOF.
+      return new Response(
+        sseStream([
+          'id: evt-1\nevent: enter\ndata: {"op":"enter","id":"w1","version":1,"new_index":0,"row":{"id":"w1","name":"Base"}}',
+        ]),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } },
+      );
+    }
+    // Second connection (reconnect) sends a delta using top-level `id` (not `agg_id`)
+    // at version 2 (same row payload already superseded? Test reconciliation emit when win.apply returns false!).
+    return new Response(
+      sseStream([
+        'id: evt-2\nevent: enter\ndata: {"op":"enter","id":"w1","version":1,"new_index":0,"row":{"id":"w1","name":"Base"}}\n\n',
+      ]),
+      { status: 200, headers: { "Content-Type": "text/event-stream" } },
+    );
+  };
+
+  const client = new FabriqClient({ baseUrl: "http://fabriq.local", fetch: fakeFetch });
+  const sub = client.subscribe<{ id: string; name: string }>({
+    path: "/api/v1/live",
+    body: { entity: "widget" },
+  });
+  await sub.ready;
+
+  // EOF flush delivered w1.
+  assert.equal(sub.getSnapshot().rows.length, 1);
+  assert.equal(sub.getSnapshot().rows[0]?.data.name, "Base");
+  assert.equal(sub.getSnapshot().lastEventId, "evt-1");
+
+  // Apply optimistic patch and reject it.
+  sub.applyOptimistic({
+    id: "m-reject",
+    aggId: "w1",
+    baseVersion: 1,
+    op: "patch",
+    payload: { name: "WillRollback" },
+    createdAt: 1,
+  });
+  assert.equal(sub.getSnapshot().pendingCount, 1);
+  assert.equal(sub.getSnapshot().rows[0]?.data.name, "WillRollback");
+  sub.reject("m-reject");
+  assert.equal(sub.getSnapshot().pendingCount, 0);
+  assert.equal(sub.getSnapshot().rows[0]?.data.name, "Base");
+
+  // Apply optimistic create with baseVersion 0; reconnect receives duplicate enter for `id: "w1"` at version 1
+  // where win.apply returns false, yet overlay.reconcile("w1", 1) must still clear & emit.
+  let notifications = 0;
+  const unsub = sub.subscribe(() => {
+    notifications++;
+  });
+  sub.applyOptimistic({
+    id: "m-reconcile",
+    aggId: "w1",
+    baseVersion: 0,
+    op: "patch",
+    payload: { name: "StaleOptimistic" },
+    createdAt: 2,
+  });
+  assert.equal(sub.getSnapshot().pendingCount, 1);
+
+  const beforeReconnect = notifications;
+  await sub.reconnect();
+  unsub();
+
+  assert.equal(seenLastEventIds[0], null);
+  assert.equal(seenLastEventIds[1], "evt-1");
+  assert.equal(sub.getSnapshot().pendingCount, 0);
+  assert.ok(notifications > beforeReconnect, "expected subscriber notification when optimistic mutation reconciled");
+  sub.close();
+});
+
+test("FabriqClient execBatch, get, list, and recall propagate bookmarks and return typed shapes", async () => {
+  const seenPaths: string[] = [];
+  const seenBookmarks: (string | null)[] = [];
+
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    seenPaths.push(url.pathname);
+    seenBookmarks.push(new Headers(init?.headers).get("x-fabriq-bookmark"));
+
+    if (url.pathname === "/api/v1/exec-batch") {
+      return new Response(
+        JSON.stringify({
+          results: [{ agg_id: "w1", version: 1, event_id: "e1", bookmark: "bm-batch" }],
+          bookmark: "bm-batch",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json", "X-Fabriq-Bookmark": "bm-batch" } },
+      );
+    }
+    if (url.pathname === "/api/v1/query/get") {
+      return new Response(
+        JSON.stringify({ entity: "widget", id: "w1", row: { id: "w1", name: "Cog" } }),
+        { status: 200, headers: { "Content-Type": "application/json", "X-Fabriq-Bookmark": "bm-batch" } },
+      );
+    }
+    if (url.pathname === "/api/v1/query/list") {
+      return new Response(
+        JSON.stringify({ entity: "widget", rows: [{ id: "w1", name: "Cog" }], count: 1 }),
+        { status: 200, headers: { "Content-Type": "application/json", "X-Fabriq-Bookmark": "bm-batch" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        items: [{ entity: "widget", id: "w1", row: { id: "w1" }, score: 0.9, source: ["search"], tokens: 5 }],
+        omitted: 0,
+        tokens: 5,
+        warnings: [],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json", "X-Fabriq-Bookmark": "bm-batch" } },
+    );
+  };
+
+  const client = new FabriqClient({ baseUrl: "http://fabriq.local", fetch: fakeFetch });
+  const batch = await client.execBatch([{ entity: "widget", op: "create", payload: { name: "Cog" } }]);
+  assert.equal(batch.results.length, 1);
+  assert.equal(client.bookmark, "bm-batch");
+
+  const got = await client.get<{ id: string; name: string }>("widget", "w1");
+  assert.equal(got.row.name, "Cog");
+
+  const listed = await client.list<{ id: string; name: string }>({
+    entity: "widget",
+    where: [{ column: "name", op: "eq", value: "Cog" }],
+    order_by: "name ASC",
+    limit: 5,
+  });
+  assert.equal(listed.count, 1);
+  assert.equal(listed.rows[0]?.id, "w1");
+
+  const pack = await client.recall<{ id: string }>({ query: "cog", entities: ["widget"], budget: 500, k: 3 });
+  assert.equal(pack.items.length, 1);
+  assert.deepEqual(pack.items[0]?.source, ["search"]);
+
+  assert.deepEqual(seenPaths, [
+    "/api/v1/exec-batch",
+    "/api/v1/query/get",
+    "/api/v1/query/list",
+    "/api/v1/recall",
+  ]);
+  assert.deepEqual(seenBookmarks, [null, "bm-batch", "bm-batch", "bm-batch"]);
+});

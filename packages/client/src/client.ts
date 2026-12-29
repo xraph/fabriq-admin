@@ -458,15 +458,11 @@ export class FabriqClient {
         const decoder = new TextDecoder();
         let buffer = "";
 
-        while (!closed && !signal.aborted) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const parsed = parseSSEChunk(buffer);
-          buffer = parsed.rest;
+        const processEvents = async (events: ReturnType<typeof parseSSEChunk>["events"]): Promise<void> => {
           let changed = false;
+          let reconciled = false;
 
-          for (const ev of parsed.events) {
+          for (const ev of events) {
             const delta = deltaFromSSEEvent<T>(ev);
             if (!delta) continue;
             if (win.apply(delta)) {
@@ -476,16 +472,37 @@ export class FabriqClient {
             if (delta.stream_id) {
               currentLastEventId = delta.stream_id;
             }
-            if (delta.agg_id && typeof delta.version === "number" && delta.version > 0) {
-              overlay.reconcile(delta.agg_id, delta.version);
+            const aggId = delta.agg_id ?? delta.id ?? "";
+            if (aggId && typeof delta.version === "number" && delta.version > 0) {
+              if (overlay.reconcile(aggId, delta.version) > 0) {
+                reconciled = true;
+              }
             }
           }
 
-          if (changed) {
-            overlay.reconcileWithRows(win.rows);
-            await persist();
+          if (reconciled || changed) {
+            if (overlay.reconcileWithRows(win.rows) > 0) {
+              reconciled = true;
+            }
+            if (changed) {
+              await persist();
+            }
             emit();
           }
+        };
+
+        while (!closed && !signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parsed = parseSSEChunk(buffer);
+          buffer = parsed.rest;
+          await processEvents(parsed.events);
+        }
+
+        if (!closed && !signal.aborted && buffer.trim() !== "") {
+          const flushed = parseSSEChunk(`${buffer}\n\n`);
+          await processEvents(flushed.events);
         }
 
         if (!closed && !signal.aborted) {
