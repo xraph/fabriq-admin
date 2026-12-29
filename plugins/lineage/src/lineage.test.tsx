@@ -161,8 +161,10 @@ describe("LineagePage", () => {
       }),
     )
 
-    await screen.findByText("v3")
-    expect(container.querySelector('[data-lineage-overall-status="lagging"]')).toBeTruthy()
+    await waitFor(() =>
+      expect(container.querySelector('[data-lineage-overall-status="lagging"]')).toBeTruthy(),
+    )
+    expect(container.querySelector('[data-lineage-summary]')?.textContent).toContain("v3")
     expect(container.querySelector('[data-lineage-max-lag]')?.textContent).toBe("2")
     for (const plane of ["relational", "outbox", "graph", "search", "vector", "distill"]) {
       expect(container.querySelector(`[data-lineage-stage="${plane}"]`)).toBeTruthy()
