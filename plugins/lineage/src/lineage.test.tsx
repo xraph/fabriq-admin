@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react"
 import {
   FabriqClient,
   FabriqProvider,
+  HttpTransportError,
   PluginHostContext,
   type FabriqTransport,
   type PluginHostValue,
@@ -221,5 +222,60 @@ describe("RecallExplainPanel", () => {
       ),
     )
     await screen.findByText("RRF score breakdown")
+  })
+
+  it("displays not-configured message on 501 from client.recall", async () => {
+    const { client } = makeClient({
+      request: () => {
+        throw new HttpTransportError(501, '{"error":"recall not configured"}')
+      },
+    })
+    wrap(<RecallExplainPanel defaultQuery="pump" />, client)
+
+    fireEvent.click(screen.getByRole("button", { name: "Run explain recall" }))
+    await screen.findByText(/not configured/i)
+  })
+
+  it("updates reactively when initialPack prop changes", () => {
+    const { client } = makeClient({})
+    const host = { navigate: vi.fn() } as unknown as PluginHostValue
+    const { container, rerender } = render(
+      <FabriqProvider client={client}>
+        <PluginHostContext.Provider value={host}>
+          <RecallExplainPanel initialPack={SAMPLE_EXPLAIN} hideForm />
+        </PluginHostContext.Provider>
+      </FabriqProvider>,
+    )
+    expect(container.querySelector('[data-explain-altitude]')?.textContent).toContain("scope")
+
+    const updated: RecallExplainPack = {
+      ...SAMPLE_EXPLAIN,
+      explanation: {
+        ...SAMPLE_EXPLAIN.explanation!,
+        altitude: {
+          ...SAMPLE_EXPLAIN.explanation!.altitude,
+          resolved: "tenant",
+        },
+      },
+    }
+    rerender(
+      <FabriqProvider client={client}>
+        <PluginHostContext.Provider value={host}>
+          <RecallExplainPanel initialPack={updated} hideForm />
+        </PluginHostContext.Provider>
+      </FabriqProvider>,
+    )
+    expect(container.querySelector('[data-explain-altitude]')?.textContent).toContain("tenant")
+  })
+
+  it("switches LineagePage tab to Recall explainability", async () => {
+    const { client } = makeClient({})
+    const { container } = wrap(<LineagePage initialRecallPack={SAMPLE_EXPLAIN} />, client)
+
+    fireEvent.click(screen.getByRole("button", { name: "Recall explainability" }))
+    await waitFor(() =>
+      expect(container.querySelector("[data-recall-explain-panel]")).toBeTruthy(),
+    )
+    expect(container.querySelector('[data-explain-score="graph"]')).toBeTruthy()
   })
 })

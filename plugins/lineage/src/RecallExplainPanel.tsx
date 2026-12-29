@@ -206,7 +206,7 @@ export function RecallExplainPanel({
   const [k, setK] = useState("10")
   const [hops, setHops] = useState("1")
 
-  const [pack, setPack] = useState<RecallExplainPack | null>(initialPack)
+  const [pack, setPack] = useState<RecallExplainPack | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
