@@ -414,3 +414,35 @@ test("FabriqClient serializes patch, idempotencyKey, and causation metadata", as
     correlation_id: "r1",
   });
 });
+
+test("FabriqClient sends recall explain flag and preserves explanation metadata", async () => {
+  let capturedBody: Record<string, unknown> | null = null;
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            entity: "widget",
+            id: "w1",
+            row: { name: "Pump" },
+            score: 0.032,
+            source: ["search"],
+            tokens: 10,
+            explain: { totalScore: 0.032, channels: [] },
+          },
+        ],
+        omitted: 0,
+        tokens: 10,
+        warnings: [],
+        explanation: { rrfK: 60, channels: [] },
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const client = new FabriqClient({ baseUrl: "http://fabriq.local", tenantId: "t1", fetch: fakeFetch });
+  const pack = await client.recall({ query: "pump", entities: ["widget"], explain: true });
+  assert.equal(capturedBody?.explain, true);
+  assert.deepEqual(pack.explanation, { rrfK: 60, channels: [] });
+  assert.deepEqual(pack.items[0]?.explain, { totalScore: 0.032, channels: [] });
+});

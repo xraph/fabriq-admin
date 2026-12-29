@@ -84,6 +84,7 @@ export interface RecallRequest {
   hops?: number;
   filters?: FilterCond[];
   altitude?: number;
+  explain?: boolean;
 }
 
 export interface ContextItem<T = Record<string, unknown>> {
@@ -93,6 +94,7 @@ export interface ContextItem<T = Record<string, unknown>> {
   score: number;
   source: string[];
   tokens: number;
+  explain?: Record<string, unknown>;
 }
 
 export interface ContextPack<T = Record<string, unknown>> {
@@ -100,6 +102,7 @@ export interface ContextPack<T = Record<string, unknown>> {
   omitted: number;
   tokens: number;
   warnings: string[];
+  explanation?: Record<string, unknown>;
 }
 
 export interface FabriqErrorInit {
