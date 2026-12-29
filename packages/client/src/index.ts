@@ -8,6 +8,7 @@ export type {
   CommandResult,
   ContextItem,
   ContextPack,
+  DigestDelta,
   ExecBatchResponse,
   FabriqClientOptions,
   FabriqErrorInit,
@@ -18,7 +19,10 @@ export type {
   LiveSnapshot,
   LiveStatus,
   LiveSubscription,
+  RecallAltitude,
   RecallRequest,
+  RegroundDelta,
+  RegroundRequest,
   SubscribeOptions,
 } from "./client.ts";
 

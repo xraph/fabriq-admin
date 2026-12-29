@@ -5,6 +5,7 @@ import {
   createCommandController,
   createLiveQueryStore,
   createRecallController,
+  createRegroundController,
 } from "../src/store.ts";
 
 test("createCommandController tracks pending, success, error, callbacks, and reset", async () => {
@@ -128,4 +129,36 @@ test("createRecallController ignores stale out-of-order responses", async () => 
   resolvers[2]?.({ items: [], omitted: 0, tokens: 99, warnings: [] });
   await p3;
   assert.equal(ctrl.store.getSnapshot().data?.tokens, 20);
+});
+
+test("createRegroundController tracks cursor progression and resets cleanly", async () => {
+  const seenCursors: Array<string | undefined> = [];
+  let turn = 0;
+  const ctrl = createRegroundController({
+    reground: async (req) => {
+      seenCursors.push(req.cursor);
+      turn += 1;
+      return {
+        changed: [],
+        deleted: [],
+        unchanged: turn,
+        tokens: 0,
+        omitted: 0,
+        nextCursor: `cur-${turn}`,
+        markdown: `## Turn ${turn}`,
+      };
+    },
+  });
+
+  const d1 = await ctrl.reground({ scope: "s1" });
+  assert.equal(d1.nextCursor, "cur-1");
+  assert.equal(ctrl.store.getSnapshot().cursor, "cur-1");
+
+  const d2 = await ctrl.reground({ scope: "s1" });
+  assert.equal(d2.nextCursor, "cur-2");
+  assert.deepEqual(seenCursors, [undefined, "cur-1"]);
+
+  ctrl.reset();
+  assert.equal(ctrl.store.getSnapshot().cursor, null);
+  assert.equal(ctrl.store.getSnapshot().data, null);
 });

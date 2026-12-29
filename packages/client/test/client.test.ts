@@ -446,3 +446,47 @@ test("FabriqClient sends recall explain flag and preserves explanation metadata"
   assert.deepEqual(pack.explanation, { rrfK: 60, channels: [] });
   assert.deepEqual(pack.items[0]?.explain, { totalScore: 0.032, channels: [] });
 });
+
+test("FabriqClient supports string altitude, recall format, and reground()", async () => {
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+  const fakeFetch: typeof fetch = async (url, init) => {
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    calls.push({ url: String(url), body });
+    if (String(url).endsWith("/api/v1/reground")) {
+      return new Response(
+        JSON.stringify({
+          changed: [{ node: { id: "digest:1:scope:site:s1", level: 1, kind: "scope", contentHash: "h1", semHash: "01", tokens: 12 }, summary: "ok" }],
+          deleted: ["digest:0:note:old"],
+          unchanged: 3,
+          tokens: 12,
+          omitted: 0,
+          nextCursor: "cur-2",
+          markdown: "## Context Delta",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        items: [],
+        omitted: 0,
+        tokens: 0,
+        warnings: [],
+        formatted: "## Authoritative Records",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+  const client = new FabriqClient({ baseUrl: "http://fabriq.local", tenantId: "t1", fetch: fakeFetch });
+  const pack = await client.recall({ query: "pump", altitude: "foveated", format: "markdown" });
+  assert.equal(calls[0]?.body.altitude, "foveated");
+  assert.equal(calls[0]?.body.format, "markdown");
+  assert.equal(pack.formatted, "## Authoritative Records");
+
+  const delta = await client.reground({ cursor: "cur-1", scope: "s1", budget: 500 });
+  assert.equal(calls[1]?.url, "http://fabriq.local/api/v1/reground");
+  assert.deepEqual(calls[1]?.body, { cursor: "cur-1", scope: "s1", budget: 500 });
+  assert.equal(delta.nextCursor, "cur-2");
+  assert.equal(delta.unchanged, 3);
+  assert.deepEqual(delta.deleted, ["digest:0:note:old"]);
+});

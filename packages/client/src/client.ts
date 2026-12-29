@@ -76,6 +76,8 @@ export interface ListResponse<T = Record<string, unknown>> {
   count: number;
 }
 
+export type RecallAltitude = number | "auto" | "entity" | "scope" | "tenant" | "foveated";
+
 export interface RecallRequest {
   query: string;
   entities?: string[];
@@ -83,7 +85,8 @@ export interface RecallRequest {
   k?: number;
   hops?: number;
   filters?: FilterCond[];
-  altitude?: number;
+  altitude?: RecallAltitude;
+  format?: "markdown" | "xml";
   explain?: boolean;
 }
 
@@ -102,7 +105,29 @@ export interface ContextPack<T = Record<string, unknown>> {
   omitted: number;
   tokens: number;
   warnings: string[];
+  formatted?: string;
   explanation?: Record<string, unknown>;
+}
+
+export interface DigestDelta {
+  node: Record<string, unknown>;
+  summary?: string;
+}
+
+export interface RegroundRequest {
+  cursor?: string;
+  scope?: string;
+  budget?: number;
+}
+
+export interface RegroundDelta {
+  changed: DigestDelta[];
+  deleted: string[];
+  unchanged: number;
+  tokens: number;
+  omitted: number;
+  nextCursor: string;
+  markdown: string;
 }
 
 export interface FabriqErrorInit {
@@ -318,6 +343,10 @@ export class FabriqClient {
     bookmark?: string | null,
   ): Promise<ContextPack<T>> {
     return this.postJSON<ContextPack<T>>("/api/v1/recall", request, bookmark);
+  }
+
+  async reground(request: RegroundRequest = {}, bookmark?: string | null): Promise<RegroundDelta> {
+    return this.postJSON<RegroundDelta>("/api/v1/reground", request, bookmark);
   }
 
   subscribe<T = Record<string, unknown>>(options: SubscribeOptions<T> = {}): LiveSubscription<T> {

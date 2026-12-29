@@ -8,6 +8,8 @@ import type {
   LiveSnapshot,
   OptimisticMutation,
   RecallRequest,
+  RegroundDelta,
+  RegroundRequest,
   SubscribeOptions,
 } from "@fabriq-ai/client";
 
@@ -15,14 +17,16 @@ import {
   createCommandController,
   createLiveQueryStore,
   createRecallController,
+  createRegroundController,
 } from "./store.ts";
 import type {
   CommandControllerCallbacks,
   CommandState,
   RecallState,
+  RegroundState,
 } from "./store.ts";
 
-export type { CommandState, RecallState };
+export type { CommandState, RecallState, RegroundState };
 
 export interface UseLiveQueryResult<T = Record<string, unknown>> extends LiveSnapshot<T> {
   reconnect: () => Promise<void>;
@@ -173,4 +177,25 @@ export function useRecall<T = Record<string, unknown>>(
   const refetch = useCallback(() => controller.refetch(), [controller]);
 
   return { ...state, refetch };
+}
+
+export interface UseRegroundResult extends RegroundState {
+  reground: (request?: RegroundRequest) => Promise<RegroundDelta>;
+  reset: () => void;
+}
+
+/**
+ * Tracks an agent's Merkle-diff re-grounding cursor across turns via
+ * `useSyncExternalStore`.
+ */
+export function useReground(client: FabriqClient): UseRegroundResult {
+  const controller = useMemo(() => createRegroundController(client), [client]);
+  const state = useSyncExternalStore(
+    controller.store.subscribe,
+    controller.store.getSnapshot,
+    controller.store.getServerSnapshot,
+  );
+  const reground = useCallback((request?: RegroundRequest) => controller.reground(request), [controller]);
+  const reset = useCallback(() => controller.reset(), [controller]);
+  return { ...state, reground, reset };
 }

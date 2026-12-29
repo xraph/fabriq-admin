@@ -7,6 +7,8 @@ import type {
   LiveSubscription,
   OptimisticMutation,
   RecallRequest,
+  RegroundDelta,
+  RegroundRequest,
   SubscribeOptions,
 } from "@fabriq-ai/client";
 
@@ -136,6 +138,53 @@ export function createRecallController<T = Record<string, unknown>>(
   };
 
   return { store, refetch, cancel };
+}
+
+export interface RegroundState {
+  data: RegroundDelta | null;
+  cursor: string | null;
+  error: Error | null;
+  isPending: boolean;
+}
+
+/**
+ * Framework-agnostic controller for incremental Merkle-diff context re-grounding.
+ * Tracks the latest `nextCursor` automatically across turns.
+ */
+export function createRegroundController(client: Pick<FabriqClient, "reground">) {
+  const initial: RegroundState = {
+    data: null,
+    cursor: null,
+    error: null,
+    isPending: false,
+  };
+  const store = createExternalStore<RegroundState>(initial);
+
+  const reground = async (request: RegroundRequest = {}): Promise<RegroundDelta> => {
+    const prev = store.getSnapshot();
+    const cursor = request.cursor ?? prev.cursor ?? undefined;
+    store.setState({ ...prev, isPending: true, error: null });
+    try {
+      const delta = await client.reground({ ...request, cursor });
+      store.setState({
+        data: delta,
+        cursor: delta.nextCursor || prev.cursor,
+        error: null,
+        isPending: false,
+      });
+      return delta;
+    } catch (err) {
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      store.setState({ ...store.getSnapshot(), error: normalized, isPending: false });
+      throw normalized;
+    }
+  };
+
+  const reset = () => {
+    store.setState(initial);
+  };
+
+  return { store, reground, reset };
 }
 
 /** Framework-agnostic live-query store binding a `LiveSubscription` lifecycle. */
