@@ -21,6 +21,7 @@ import { spatialPlugin } from "@fabriq-ai/plugin-spatial"
 import { telemetryPlugin } from "@fabriq-ai/plugin-telemetry"
 import { eventsPlugin } from "@fabriq-ai/plugin-events"
 import { projectionsPlugin } from "@fabriq-ai/plugin-projections"
+import { lineagePlugin } from "@fabriq-ai/plugin-lineage"
 import { queryPlugin } from "@fabriq-ai/plugin-query"
 import { migrationsPlugin } from "@fabriq-ai/plugin-migrations"
 import { analyticsPlugin } from "@fabriq-ai/plugin-analytics"
@@ -70,6 +71,7 @@ const plugins = [
   telemetryPlugin,
   eventsPlugin,
   projectionsPlugin,
+  lineagePlugin,
   queryPlugin,
   migrationsPlugin,
   analyticsPlugin,

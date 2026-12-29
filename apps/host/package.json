@@ -22,6 +22,7 @@
     "@fabriq-ai/plugin-files": "workspace:*",
     "@fabriq-ai/plugin-graph": "workspace:*",
     "@fabriq-ai/plugin-live": "workspace:*",
+    "@fabriq-ai/plugin-lineage": "workspace:*",
     "@fabriq-ai/plugin-overview": "workspace:*",
     "@fabriq-ai/plugin-projections": "workspace:*",
     "@fabriq-ai/plugin-plugins-manager": "workspace:*",

@@ -1,0 +1,19 @@
+{
+  "name": "@fabriq-ai/client",
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xraph/fabriq-admin.git",
+    "directory": "packages/client"
+  },
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "node --test test/client.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
