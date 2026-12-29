@@ -165,6 +165,11 @@ export function LineagePage({
         }
         return
       }
+      if (!res.json || typeof res.json !== "object") {
+        setReport(null)
+        setError("Lineage response was not a valid JSON object.")
+        return
+      }
       setReport(res.json as LineageReport)
     } catch (err) {
       setReport(null)
@@ -342,10 +347,10 @@ export function LineagePage({
                     const progress =
                       stage.status === "not_applicable" || stage.status === "unavailable"
                         ? 0
-                        : report.truthVersion > 0 && stage.version !== undefined
-                          ? Math.min(100, Math.round((stage.version / report.truthVersion) * 100))
-                          : stage.status === "synced"
-                            ? 100
+                        : stage.status === "synced"
+                          ? 100
+                          : report.truthVersion > 0 && stage.version !== undefined
+                            ? Math.min(100, Math.round((stage.version / report.truthVersion) * 100))
                             : 0
                     return (
                       <div
