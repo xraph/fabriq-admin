@@ -131,7 +131,7 @@ export class LiveWindow<T = Record<string, unknown>> {
     if (delta.stream_id) {
       this._lastEventId = delta.stream_id;
     }
-    const aggId = delta.agg_id ?? delta.id ?? "";
+    const aggId = delta.agg_id ?? delta.id ?? (delta.row !== undefined ? rowId(delta.row) : "");
     const version = Number(delta.version ?? 0);
     const oldIdx = delta.old_index ?? delta.oldIndex ?? -1;
     const newIdx = delta.new_index ?? delta.newIndex ?? -1;
