@@ -858,6 +858,34 @@ describe("FabriqClient", () => {
     })
   })
 
+  it("distillMap — passes scope and serialized knownHashes query params", async () => {
+    const transport = new FakeTransport()
+    transport.setRequestResponse({ rootId: "digest:2:tenant", nodes: [] })
+    const client = new FabriqClient({ baseUrl: "http://localhost:9000", transport })
+
+    await client.distillMap({ scope: "tools", knownHashes: { "digest:2:tenant": "abc" } })
+    expect(transport.lastRequest?.path).toBe("http://localhost:9000/distill/map")
+    expect(transport.lastRequest?.query).toEqual({
+      scope: "tools",
+      knownHashes: JSON.stringify({ "digest:2:tenant": "abc" }),
+    })
+  })
+
+  it("distillResolve — calls GET /distill/resolve/:hash and returns exact + near matches", async () => {
+    const transport = new FakeTransport()
+    transport.setRequestResponse({
+      near: [{ node: { id: "digest:1:scope:a", level: 1 }, hammingBits: 2 }],
+    })
+    const client = new FabriqClient({ baseUrl: "http://localhost:9000", transport })
+
+    const res = await client.distillResolve("0000000000000001")
+    expect(transport.lastRequest?.method?.toUpperCase()).toBe("GET")
+    expect(transport.lastRequest?.path).toBe(
+      "http://localhost:9000/distill/resolve/0000000000000001",
+    )
+    expect(res.near[0]?.hammingBits).toBe(2)
+  })
+
   // -------------------------------------------------------------------------
   // Live query (live tail)
   // -------------------------------------------------------------------------

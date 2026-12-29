@@ -237,4 +237,44 @@ describe("RecallPage — 501 handling", () => {
   })
 })
 
+describe("RecallPage — altitude, hops, budget bar, channel filter, and prompt views", () => {
+  it("forwards altitude + hops, filters by channel, and renders Markdown/XML prompt views", async () => {
+    const { client, request } = makeClient((opts) => {
+      if (opts.path.endsWith("/recall")) return SAMPLE
+      return {}
+    })
+    renderPage(client)
+
+    fireEvent.change(screen.getByLabelText("Altitude"), { target: { value: "foveated" } })
+    fireEvent.change(screen.getByLabelText("Hops"), { target: { value: "2" } })
+    fireEvent.click(screen.getByRole("button", { name: "Run recall" }))
+    await screen.findByText("Widget")
+
+    const arg = request.mock.calls
+      .map((c: RequestOpts[]) => c[0])
+      .find((o: RequestOpts) => o?.path?.endsWith("/recall"))!
+    expect(arg.body).toMatchObject({ altitude: "foveated", hops: 2 })
+
+    // Budget bar renders utilization.
+    await screen.findByTestId("recall-budget-bar")
+
+    // Filter to graph channel only -> Widget (vector+search) hidden, Acme (graph) visible.
+    fireEvent.click(screen.getByRole("button", { name: "Filter graph" }))
+    expect(screen.queryByText("Widget")).toBeNull()
+    expect(screen.getByText("Acme")).toBeTruthy()
+
+    // Reset filter to all, switch to Markdown and XML views.
+    fireEvent.click(screen.getByRole("button", { name: "Filter all" }))
+    fireEvent.click(screen.getByRole("button", { name: "Markdown Prompt" }))
+    const mdPre = await screen.findByTestId("recall-formatted-output")
+    expect(mdPre.textContent).toContain("## Authoritative Records")
+    expect(mdPre.textContent).toContain("Widget")
+
+    fireEvent.click(screen.getByRole("button", { name: "XML Context" }))
+    const xmlPre = await screen.findByTestId("recall-formatted-output")
+    expect(xmlPre.textContent).toContain("<context")
+    expect(xmlPre.textContent).toContain("<record")
+  })
+})
+
 void RecallPage

@@ -1,9 +1,11 @@
 import { useState } from "react"
 import {
+  useFabriqClient,
   useFabriqQuery,
   HttpTransportError,
   type DigestMap,
   type DigestNode,
+  type DigestResolveResult,
   type DigestView,
   type DigestChild,
 } from "@fabriq-ai/admin-sdk"
@@ -14,12 +16,13 @@ import {
   CardDescription,
   CardContent,
   Badge,
+  Button,
   Alert,
   AlertDescription,
   Skeleton,
   ScrollArea,
 } from "@fabriq-ai/ui"
-import { GitMerge, ChevronRight, ChevronDown, Copy } from "lucide-react"
+import { GitMerge, ChevronRight, ChevronDown, Copy, Pin, X, Sparkles } from "lucide-react"
 
 // ---------------------------------------------------------------------------
 // Constants & helpers
@@ -93,9 +96,16 @@ function copyText(text?: string) {
 // ---------------------------------------------------------------------------
 
 export function DistillPage() {
+  const client = useFabriqClient()
+  const [pinnedHashes, setPinnedHashes] = useState<Record<string, string> | null>(null)
+  const [resolvedHash, setResolvedHash] = useState<string | null>(null)
+  const [resolveResult, setResolveResult] = useState<DigestResolveResult | null>(null)
+  const [resolveLoading, setResolveLoading] = useState(false)
+  const [resolveError, setResolveError] = useState<string | null>(null)
+
   const mapQuery = useFabriqQuery<DigestMap>(
-    ["distill-map"],
-    (c) => c.distillMap(),
+    ["distill-map", pinnedHashes],
+    (c) => c.distillMap(pinnedHashes ? { knownHashes: pinnedHashes } : undefined),
     { retry: false },
   )
 
@@ -109,18 +119,77 @@ export function DistillPage() {
       (map.nodes.length > 0 ? map.nodes[0] : undefined)
     : undefined
   const isEmpty = !!map && map.nodes.length === 0
+  const unchangedCount = map ? map.nodes.filter((n) => n.unchanged).length : 0
+
+  function handlePinSnapshot() {
+    if (!map) return
+    const snap: Record<string, string> = {}
+    for (const n of map.nodes) {
+      if (n.contentHash) snap[n.id] = n.contentHash
+    }
+    setPinnedHashes(snap)
+  }
+
+  async function handleResolveSemHash(hash: string) {
+    setResolvedHash(hash)
+    setResolveError(null)
+    setResolveResult(null)
+    setResolveLoading(true)
+    try {
+      const res = await client.distillResolve(hash)
+      setResolveResult(res)
+    } catch (err) {
+      setResolveError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setResolveLoading(false)
+    }
+  }
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-          <GitMerge className="h-5 w-5" aria-hidden="true" />
-          Distillation
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Browse the per-tenant digest Merkle tree — the rolled-up &ldquo;AI data
-          fabric&rdquo; of summaries over your data.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+            <GitMerge className="h-5 w-5" aria-hidden="true" />
+            Distillation
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Browse the per-tenant digest Merkle tree — the rolled-up &ldquo;AI data
+            fabric&rdquo; of summaries over your data.
+          </p>
+        </div>
+        {map && map.nodes.length > 0 && (
+          <div className="flex items-center gap-2">
+            {pinnedHashes ? (
+              <>
+                <Badge variant="secondary">
+                  {unchangedCount} / {map.nodes.length} short-circuited
+                </Badge>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPinnedHashes(null)}
+                  className="gap-1.5"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear Snapshot
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={handlePinSnapshot}
+                className="gap-1.5"
+              >
+                <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                Pin Merkle Snapshot
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
       {notConfigured ? (
@@ -141,28 +210,90 @@ export function DistillPage() {
       ) : isEmpty ? (
         <EmptyCard />
       ) : map && rootNode ? (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              Digest tree
-              <Badge variant="secondary">{map.nodes.length} node{map.nodes.length === 1 ? "" : "s"}</Badge>
-            </CardTitle>
-            <CardDescription>
-              {rootNode.summary ? (
-                <span>{rootNode.summary}</span>
-              ) : (
-                <span className="italic">Rooted at {rootNode.id}</span>
-              )}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ScrollArea className="max-h-[60vh]">
-              <div className="flex flex-col gap-px" role="tree">
-                <DigestNodeRow node={rootNode} depth={0} />
-              </div>
-            </ScrollArea>
-          </CardContent>
-        </Card>
+        <>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base flex items-center gap-2">
+                Digest tree
+                <Badge variant="secondary">{map.nodes.length} node{map.nodes.length === 1 ? "" : "s"}</Badge>
+              </CardTitle>
+              <CardDescription>
+                {rootNode.summary ? (
+                  <span>{rootNode.summary}</span>
+                ) : (
+                  <span className="italic">Rooted at {rootNode.id}</span>
+                )}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ScrollArea className="max-h-[60vh]">
+                <div className="flex flex-col gap-px" role="tree">
+                  <DigestNodeRow
+                    node={rootNode}
+                    depth={0}
+                    diffActive={pinnedHashes !== null}
+                    onResolveSemHash={handleResolveSemHash}
+                  />
+                </div>
+              </ScrollArea>
+            </CardContent>
+          </Card>
+
+          {resolvedHash && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <div>
+                  <CardTitle className="flex items-center gap-2 text-base">
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Semantic Neighbors
+                  </CardTitle>
+                  <CardDescription className="font-mono text-xs">
+                    {resolvedHash}
+                  </CardDescription>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Close semantic neighbors"
+                  onClick={() => setResolvedHash(null)}
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </CardHeader>
+              <CardContent>
+                {resolveLoading ? (
+                  <Skeleton className="h-10 w-full" />
+                ) : resolveError ? (
+                  <p className="text-xs text-destructive">{resolveError}</p>
+                ) : resolveResult && resolveResult.near.length > 0 ? (
+                  <div className="space-y-2">
+                    {resolveResult.near.map((m) => (
+                      <div
+                        key={m.node.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center gap-2">
+                          <Badge className={`border-transparent ${levelMeta(m.node.level).className}`}>
+                            {levelMeta(m.node.level).label}
+                          </Badge>
+                          <span className="font-mono">{m.node.id}</span>
+                        </div>
+                        <Badge variant="outline">
+                          {m.hammingBits} bit{m.hammingBits === 1 ? "" : "s"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No nearby digests within Hamming threshold.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+        </>
       ) : (
         <EmptyCard />
       )}
@@ -181,15 +312,19 @@ interface DigestNodeRowProps {
     level: number
     scopeId?: string
     childCount?: number
+    tokens?: number
+    unchanged?: boolean
     contentHash?: string
     semHash?: string
     summary?: string
     kind?: string
   }
   depth: number
+  diffActive: boolean
+  onResolveSemHash: (hash: string) => void
 }
 
-function DigestNodeRow({ node, depth }: DigestNodeRowProps) {
+function DigestNodeRow({ node, depth, diffActive, onResolveSemHash }: DigestNodeRowProps) {
   const [expanded, setExpanded] = useState(false)
 
   // A node MAY have children if its level is > 0 or it advertises childCount.
@@ -249,6 +384,22 @@ function DigestNodeRow({ node, depth }: DigestNodeRowProps) {
                 {node.childCount} child{node.childCount === 1 ? "" : "ren"}
               </Badge>
             )}
+            {(node.tokens ?? 0) > 0 && (
+              <Badge variant="outline" className="shrink-0 font-mono text-xs">
+                {node.tokens} tok
+              </Badge>
+            )}
+            {diffActive && (
+              <Badge
+                className={
+                  node.unchanged
+                    ? "shrink-0 border-transparent bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "shrink-0 border-transparent bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300"
+                }
+              >
+                {node.unchanged ? "Short-circuited" : "Changed"}
+              </Badge>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -260,7 +411,19 @@ function DigestNodeRow({ node, depth }: DigestNodeRowProps) {
             {node.contentHash && (
               <HashChip label="content" hash={node.contentHash} />
             )}
-            {node.semHash && <HashChip label="sem" hash={node.semHash} />}
+            {node.semHash && (
+              <span className="inline-flex items-center gap-1.5">
+                <HashChip label="sem" hash={node.semHash} />
+                <button
+                  type="button"
+                  aria-label={`Resolve semhash ${node.semHash}`}
+                  onClick={() => onResolveSemHash(node.semHash!)}
+                  className="underline-offset-2 hover:text-foreground hover:underline"
+                >
+                  neighbors
+                </button>
+              </span>
+            )}
           </div>
         </div>
       </div>
@@ -297,6 +460,8 @@ function DigestNodeRow({ node, depth }: DigestNodeRowProps) {
                 key={child.id}
                 node={childToNode(child, node.level)}
                 depth={depth + 1}
+                diffActive={diffActive}
+                onResolveSemHash={onResolveSemHash}
               />
             ))
           ) : (
@@ -321,13 +486,14 @@ function DigestNodeRow({ node, depth }: DigestNodeRowProps) {
 function childToNode(child: DigestChild, parentLevel: number) {
   return {
     id: child.id,
-    level: Math.max(0, parentLevel - 1),
+    level: child.level ?? Math.max(0, parentLevel - 1),
+    scopeId: child.scope,
+    childCount: child.childCount,
+    tokens: child.tokens,
     summary: child.summary,
     contentHash: child.contentHash,
     semHash: child.semHash,
     kind: child.kind,
-    // unknown until fetched; leave childCount undefined so non-leaf rows can
-    // still be probed for children.
   }
 }
 

@@ -171,4 +171,63 @@ describe("DistillPage — 501 not configured", () => {
   })
 })
 
+describe("DistillPage — Merkle diff pin and SemHash resolve", () => {
+  it("pins Merkle snapshot, shows short-circuit counts, and resolves SemHash neighbors", async () => {
+    const { client, request } = makeClient((opts) => {
+      const path = opts.path as string
+      if (path.endsWith("/distill/map")) {
+        const hasKnown = Boolean(opts.query?.knownHashes)
+        return {
+          rootId: "digest:2:tenant",
+          nodes: [
+            {
+              id: "digest:2:tenant",
+              level: 2,
+              childCount: 1,
+              tokens: 42,
+              summary: "Tenant root summary",
+              contentHash: "hroot",
+              semHash: "0000000000000001",
+              unchanged: hasKnown,
+            },
+          ],
+        }
+      }
+      if (path.includes("/distill/resolve/")) {
+        return {
+          near: [
+            {
+              node: {
+                id: "digest:1:scope:site:s1",
+                level: 1,
+                kind: "scope",
+                scopeId: "s1",
+                contentHash: "hscope",
+                semHash: "0000000000000003",
+              },
+              hammingBits: 1,
+            },
+          ],
+        }
+      }
+      return {}
+    })
+    renderDistill(client)
+
+    await screen.findByText(/42 tok/i)
+
+    // Pin Merkle snapshot -> refetches map with knownHashes and shows Short-circuited.
+    fireEvent.click(screen.getByRole("button", { name: /pin merkle snapshot/i }))
+    await screen.findByText(/1 \/ 1 short-circuited/i)
+    await screen.findByText("Short-circuited")
+    expect(request.mock.calls.some((c: RequestOpts[]) => Boolean(c[0]?.query?.knownHashes))).toBe(true)
+
+    // Click Resolve on SemHash chip -> shows Semantic Neighbors card.
+    fireEvent.click(screen.getByRole("button", { name: /resolve semhash 0000000000000001/i }))
+    await screen.findByText(/Semantic Neighbors/i)
+    await screen.findByText(/digest:1:scope:site:s1/i)
+    await screen.findByText(/1 bit/i)
+  })
+})
+
 void DistillPage

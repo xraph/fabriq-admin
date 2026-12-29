@@ -144,6 +144,54 @@ function toErrState(err: unknown): ErrState {
 // RecallPage
 // ---------------------------------------------------------------------------
 
+type RecallAltitude = "auto" | "foveated" | "entity" | "scope" | "tenant"
+type RecallOutputMode = "cards" | "markdown" | "xml"
+
+function xmlEsc(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+}
+
+function formatRecallMarkdown(items: RecallItem[]): string {
+  const digests = items.filter((it) => it.entity === "digest_node")
+  const records = items.filter((it) => it.entity !== "digest_node")
+  const lines: string[] = []
+  if (digests.length > 0) {
+    lines.push("## Distilled Context")
+    for (const d of digests) {
+      lines.push(`### [${d.id}] (score: ${d.score.toFixed(3)})`)
+      if (d.row?.summary) lines.push(String(d.row.summary))
+    }
+  }
+  if (records.length > 0) {
+    if (lines.length > 0) lines.push("")
+    lines.push("## Authoritative Records")
+    for (const r of records) {
+      lines.push(`- [${r.entity}:${r.id}] (score: ${r.score.toFixed(3)}) ${previewOf(r.row)}`)
+    }
+  }
+  return lines.join("\n")
+}
+
+function formatRecallXML(items: RecallItem[], tokens: number, omitted: number): string {
+  const lines: string[] = [`<context tokens="${tokens}" omitted="${omitted}">`]
+  for (const it of items) {
+    if (it.entity === "digest_node") {
+      lines.push(`  <digest id="${xmlEsc(it.id)}">${xmlEsc(String(it.row?.summary ?? ""))}</digest>`)
+    } else {
+      lines.push(
+        `  <record entity="${xmlEsc(it.entity)}" id="${xmlEsc(it.id)}">${xmlEsc(previewOf(it.row))}</record>`,
+      )
+    }
+  }
+  lines.push("</context>")
+  return lines.join("\n")
+}
+
 export function RecallPage() {
   const client = useFabriqClient()
   const { navigate } = usePluginHost()
@@ -153,6 +201,10 @@ export function RecallPage() {
   const [entitiesRaw, setEntitiesRaw] = useState("product,customer")
   const [budget, setBudget] = useState("2000")
   const [k, setK] = useState("10")
+  const [hops, setHops] = useState("")
+  const [altitude, setAltitude] = useState<RecallAltitude>("auto")
+  const [channelFilter, setChannelFilter] = useState<string>("all")
+  const [outputMode, setOutputMode] = useState<RecallOutputMode>("cards")
 
   const [pack, setPack] = useState<RecallPack | null>(null)
   const [loading, setLoading] = useState(false)
@@ -179,6 +231,7 @@ export function RecallPage() {
     const entities = parseEntities(entitiesRaw)
     const budgetN = Number(budget)
     const kN = Number(k)
+    const hopsN = Number(hops)
     setLoading(true)
     setPack(null)
     try {
@@ -187,6 +240,8 @@ export function RecallPage() {
         ...(entities.length > 0 ? { entities } : {}),
         ...(Number.isNaN(budgetN) || budgetN <= 0 ? {} : { budget: budgetN }),
         ...(Number.isNaN(kN) || kN <= 0 ? {} : { k: kN }),
+        ...(Number.isNaN(hopsN) || hopsN <= 0 ? {} : { hops: hopsN }),
+        ...(altitude !== "auto" ? { altitude } : {}),
       })
       setPack(res)
     } catch (err) {
@@ -197,9 +252,16 @@ export function RecallPage() {
   }
 
   // Defensive sort: highest fused RRF score first (backend already sorts).
-  const items = (pack?.items ?? [])
+  const allItems = (pack?.items ?? [])
     .slice()
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  const items =
+    channelFilter === "all"
+      ? allItems
+      : allItems.filter((it) => it.source.includes(channelFilter))
+  const budgetTotal = Math.max(1, Number(budget) || 2000)
+  const usedTokens = pack?.tokens ?? 0
+  const budgetPct = Math.min(100, Math.round((usedTokens / budgetTotal) * 100))
 
   return (
     <div className="flex flex-col gap-6">
@@ -292,6 +354,36 @@ export function RecallPage() {
                 className="font-mono"
               />
             </div>
+            <div className="grid gap-1.5 sm:w-20">
+              <label htmlFor="recall-hops" className="text-sm font-medium">
+                Hops
+              </label>
+              <Input
+                id="recall-hops"
+                value={hops}
+                onChange={(e) => setHops(e.target.value)}
+                placeholder="1"
+                inputMode="numeric"
+                className="font-mono"
+              />
+            </div>
+            <div className="grid gap-1.5 sm:w-32">
+              <label htmlFor="recall-altitude" className="text-sm font-medium">
+                Altitude
+              </label>
+              <select
+                id="recall-altitude"
+                value={altitude}
+                onChange={(e) => setAltitude(e.target.value as RecallAltitude)}
+                className="h-9 rounded-md border border-border bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="auto">auto</option>
+                <option value="foveated">foveated</option>
+                <option value="entity">entity</option>
+                <option value="scope">scope</option>
+                <option value="tenant">tenant</option>
+              </select>
+            </div>
             <Button
               type="button"
               aria-label="Run recall"
@@ -363,20 +455,70 @@ export function RecallPage() {
 
       {!loading && pack && !error && (
         <>
-          {/* Summary header. */}
-          <div className="flex flex-col gap-1">
-            <p className="text-sm text-muted-foreground" data-recall-summary="">
-              <span className="font-medium text-foreground">{items.length}</span>{" "}
-              {items.length === 1 ? "item" : "items"} ·{" "}
-              <span className="font-medium text-foreground">
-                {pack.tokens ?? 0}
-              </span>{" "}
-              tokens ·{" "}
-              <span className="font-medium text-foreground">
-                {pack.omitted ?? 0}
-              </span>{" "}
-              omitted
-            </p>
+          {/* Summary header + budget bar + channel filters + output view toggle. */}
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-muted-foreground" data-recall-summary="">
+                <span className="font-medium text-foreground">{items.length}</span>{" "}
+                {items.length === 1 ? "item" : "items"} ·{" "}
+                <span className="font-medium text-foreground">
+                  {pack.tokens ?? 0}
+                </span>{" "}
+                tokens ·{" "}
+                <span className="font-medium text-foreground">
+                  {pack.omitted ?? 0}
+                </span>{" "}
+                omitted
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(["all", "vector", "search", "graph"] as const).map((ch) => (
+                  <Button
+                    key={ch}
+                    type="button"
+                    size="sm"
+                    variant={channelFilter === ch ? "secondary" : "ghost"}
+                    aria-label={`Filter ${ch}`}
+                    onClick={() => setChannelFilter(ch)}
+                  >
+                    {ch}
+                  </Button>
+                ))}
+                <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+                {(
+                  [
+                    { id: "cards", label: "Cards" },
+                    { id: "markdown", label: "Markdown Prompt" },
+                    { id: "xml", label: "XML Context" },
+                  ] as const
+                ).map((mode) => (
+                  <Button
+                    key={mode.id}
+                    type="button"
+                    size="sm"
+                    variant={outputMode === mode.id ? "default" : "outline"}
+                    onClick={() => setOutputMode(mode.id)}
+                  >
+                    {mode.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1" data-testid="recall-budget-bar">
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>Token budget utilization</span>
+                <span className="font-mono">
+                  {usedTokens} / {budgetTotal} ({budgetPct}%)
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all"
+                  style={{ width: `${budgetPct}%` }}
+                />
+              </div>
+            </div>
+
             {pack.warnings && pack.warnings.length > 0 && (
               <ul className="text-xs text-muted-foreground space-y-0.5">
                 {pack.warnings.map((w, i) => (
@@ -392,10 +534,27 @@ export function RecallPage() {
                 No results — try a different query.
               </AlertDescription>
             </Alert>
+          ) : outputMode !== "cards" ? (
+            <Card>
+              <CardContent className="pt-6">
+                <pre
+                  data-testid="recall-formatted-output"
+                  className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-4 font-mono text-xs leading-relaxed"
+                >
+                  {outputMode === "markdown"
+                    ? formatRecallMarkdown(items)
+                    : formatRecallXML(items, usedTokens, pack.omitted ?? 0)}
+                </pre>
+              </CardContent>
+            </Card>
           ) : (
             <div className="flex flex-col gap-3">
               {items.map((item, i) => {
-                const preview = previewOf(item.row)
+                const summary =
+                  item.entity === "digest_node" && item.row?.summary
+                    ? String(item.row.summary)
+                    : ""
+                const preview = summary || previewOf(item.row)
                 return (
                   <Card key={`${item.entity}:${item.id}`} data-recall-item="">
                     <CardContent className="pt-6">

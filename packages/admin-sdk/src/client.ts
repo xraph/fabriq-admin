@@ -756,8 +756,11 @@ export interface CrdtHistoryUpdate {
 export interface DigestNode {
   id: string
   level: number
+  kind?: string
   scopeId?: string
   childCount?: number
+  tokens?: number
+  unchanged?: boolean
   contentHash?: string
   semHash?: string
   summary?: string
@@ -776,7 +779,11 @@ export interface DigestMap {
 /** A child reference returned when drilling into a single digest node. */
 export interface DigestChild {
   id: string
+  level?: number
   kind?: string
+  scope?: string
+  childCount?: number
+  tokens?: number
   summary?: string
   contentHash?: string
   semHash?: string
@@ -787,6 +794,18 @@ export interface DigestView {
   node: DigestNode
   summary?: string
   children: DigestChild[]
+}
+
+/** One SemHash nearest-neighbor hit from GET /distill/resolve/:hash. */
+export interface DigestResolveMatch {
+  node: DigestNode
+  hammingBits: number
+}
+
+/** The result of GET /distill/resolve/:hash. */
+export interface DigestResolveResult {
+  exact?: DigestNode
+  near: DigestResolveMatch[]
 }
 
 // ---------------------------------------------------------------------------
@@ -834,6 +853,7 @@ export interface RecallRequest {
   budget?: number
   k?: number
   hops?: number
+  altitude?: "auto" | "entity" | "scope" | "tenant" | "foveated"
 }
 
 // ---------------------------------------------------------------------------
@@ -1974,10 +1994,30 @@ export class FabriqClient {
    * distilled yet for the tenant. An unconfigured distillation plane surfaces
    * as a thrown HttpTransportError with status 501.
    */
-  distillMap(): Promise<DigestMap> {
+  distillMap(opts?: {
+    scope?: string
+    knownHashes?: Record<string, string>
+  }): Promise<DigestMap> {
+    const query: Record<string, string> = {}
+    if (opts?.scope) query.scope = opts.scope
+    if (opts?.knownHashes && Object.keys(opts.knownHashes).length > 0) {
+      query.knownHashes = JSON.stringify(opts.knownHashes)
+    }
     return this.transport.request<DigestMap>({
       method: "GET",
       path: `${this.baseUrl}/distill/map`,
+      ...(Object.keys(query).length ? { query } : {}),
+    })
+  }
+
+  /**
+   * GET /distill/resolve/:hash — exact ContentHash match + near SemHash
+   * neighbors (Hamming distance ≤ 8) without re-embedding.
+   */
+  distillResolve(hash: string): Promise<DigestResolveResult> {
+    return this.transport.request<DigestResolveResult>({
+      method: "GET",
+      path: `${this.baseUrl}/distill/resolve/${encodeURIComponent(hash)}`,
     })
   }
 
