@@ -8,11 +8,33 @@ export const HEADER_BOOKMARK = "X-Fabriq-Bookmark";
 
 export interface Command<TPayload = Record<string, unknown>> {
   entity: string;
-  op: "create" | "update" | "delete" | "upsert";
+  op: "create" | "update" | "patch" | "delete" | "upsert";
   agg_id?: string;
   payload?: TPayload;
+  patch?: Record<string, unknown>;
   expected_version?: number;
   skip_type_check?: boolean;
+  idempotencyKey?: string;
+  actorId?: string;
+  causationId?: string;
+  correlationId?: string;
+}
+
+function serializeCommand<TPayload>(command: Command<TPayload>): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    entity: command.entity,
+    op: command.op,
+  };
+  if (command.agg_id !== undefined) out.agg_id = command.agg_id;
+  if (command.payload !== undefined) out.payload = command.payload;
+  if (command.patch !== undefined) out.patch = command.patch;
+  if (command.expected_version !== undefined) out.expected_version = command.expected_version;
+  if (command.skip_type_check !== undefined) out.skip_type_check = command.skip_type_check;
+  if (command.idempotencyKey !== undefined) out.idempotency_key = command.idempotencyKey;
+  if (command.actorId !== undefined) out.actor_id = command.actorId;
+  if (command.causationId !== undefined) out.causation_id = command.causationId;
+  if (command.correlationId !== undefined) out.correlation_id = command.correlationId;
+  return out;
 }
 
 export interface CommandResult {
@@ -262,11 +284,15 @@ export class FabriqClient {
     command: Command<TPayload>,
     bookmark?: string | null,
   ): Promise<CommandResult> {
-    return this.postJSON<CommandResult>("/api/v1/exec", command, bookmark);
+    return this.postJSON<CommandResult>("/api/v1/exec", serializeCommand(command), bookmark);
   }
 
   async execBatch(commands: ReadonlyArray<Command>, bookmark?: string | null): Promise<ExecBatchResponse> {
-    return this.postJSON<ExecBatchResponse>("/api/v1/exec-batch", { commands }, bookmark);
+    return this.postJSON<ExecBatchResponse>(
+      "/api/v1/exec-batch",
+      { commands: commands.map(serializeCommand) },
+      bookmark,
+    );
   }
 
   async get<T = Record<string, unknown>>(

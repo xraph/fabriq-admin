@@ -382,3 +382,35 @@ test("FabriqClient propagates bookmarks, parses FabriqError, and catches up via 
   );
   sub.close();
 });
+
+test("FabriqClient serializes patch, idempotencyKey, and causation metadata", async () => {
+  let capturedBody: Record<string, unknown> | null = null;
+  const fakeFetch: typeof fetch = async (_url, init) => {
+    capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    return new Response(
+      JSON.stringify({ agg_id: "w1", version: 2, event_id: "e2", bookmark: "bm-3" }),
+      { status: 200, headers: { "Content-Type": "application/json", "X-Fabriq-Bookmark": "bm-3" } },
+    );
+  };
+  const client = new FabriqClient({ baseUrl: "http://fabriq.local", tenantId: "t1", fetch: fakeFetch });
+  await client.exec({
+    entity: "widget",
+    op: "patch",
+    agg_id: "w1",
+    patch: { name: "Patched" },
+    idempotencyKey: "idem-9",
+    actorId: "u1",
+    causationId: "c1",
+    correlationId: "r1",
+  });
+  assert.deepEqual(capturedBody, {
+    entity: "widget",
+    op: "patch",
+    agg_id: "w1",
+    patch: { name: "Patched" },
+    idempotency_key: "idem-9",
+    actor_id: "u1",
+    causation_id: "c1",
+    correlation_id: "r1",
+  });
+});

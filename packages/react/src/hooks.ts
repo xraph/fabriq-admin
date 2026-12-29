@@ -6,39 +6,23 @@ import type {
   ContextPack,
   FabriqClient,
   LiveSnapshot,
-  LiveSubscription,
   OptimisticMutation,
   RecallRequest,
   SubscribeOptions,
 } from "@fabriq-ai/client";
 
-interface ExternalStore<TState> {
-  getSnapshot(): TState;
-  getServerSnapshot(): TState;
-  subscribe(listener: () => void): () => void;
-  setState(next: TState): void;
-}
+import {
+  createCommandController,
+  createLiveQueryStore,
+  createRecallController,
+} from "./store.ts";
+import type {
+  CommandControllerCallbacks,
+  CommandState,
+  RecallState,
+} from "./store.ts";
 
-function createExternalStore<TState>(initial: TState): ExternalStore<TState> {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  return {
-    getSnapshot: () => state,
-    getServerSnapshot: () => initial,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-    setState: (next) => {
-      state = next;
-      for (const listener of listeners) {
-        listener();
-      }
-    },
-  };
-}
+export type { CommandState, RecallState };
 
 export interface UseLiveQueryResult<T = Record<string, unknown>> extends LiveSnapshot<T> {
   reconnect: () => Promise<void>;
@@ -69,91 +53,53 @@ export function useLiveQuery<T = Record<string, unknown>>(
   const optionsRef = useRef<SubscribeOptions<T>>(options);
   optionsRef.current = options;
 
-  const initialSnapshot = useMemo<LiveSnapshot<T>>(
-    () => ({
-      rows: options.initialRows ?? [],
-      lastEventId: options.lastEventId ?? null,
-      bookmark: client.bookmark,
-      status: "idle",
-      error: null,
-      pendingCount: 0,
-      fromCache: false,
-    }),
+  const controller = useMemo(
+    () =>
+      createLiveQueryStore<T>(
+        client,
+        () => optionsRef.current,
+        {
+          rows: optionsRef.current.initialRows ?? [],
+          lastEventId: optionsRef.current.lastEventId ?? null,
+          bookmark: client.bookmark,
+          status: "idle",
+          error: null,
+          pendingCount: 0,
+          fromCache: false,
+        },
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [client, key],
   );
 
-  const store = useMemo(() => createExternalStore<LiveSnapshot<T>>(initialSnapshot), [initialSnapshot]);
-  const subRef = useRef<LiveSubscription<T> | null>(null);
+  useEffect(() => controller.mount(), [controller]);
 
-  useEffect(() => {
-    const sub = client.subscribe<T>(optionsRef.current);
-    subRef.current = sub;
-    store.setState(sub.getSnapshot());
-    const unsub = sub.subscribe(() => {
-      store.setState(sub.getSnapshot());
-    });
-    return () => {
-      unsub();
-      sub.close();
-      if (subRef.current === sub) {
-        subRef.current = null;
-      }
-    };
-  }, [client, key, store]);
+  const snapshot = useSyncExternalStore(
+    controller.store.subscribe,
+    controller.store.getSnapshot,
+    controller.store.getServerSnapshot,
+  );
 
-  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+  const reconnect = useCallback(() => controller.reconnect(), [controller]);
+  const applyOptimistic = useCallback(
+    (mutation: OptimisticMutation<T>) => controller.applyOptimistic(mutation),
+    [controller],
+  );
+  const confirm = useCallback(
+    (aggId: string, confirmedVersion: number) => controller.confirm(aggId, confirmedVersion),
+    [controller],
+  );
+  const reject = useCallback((mutationId: string) => controller.reject(mutationId), [controller]);
 
-  const reconnect = useCallback(async () => {
-    if (subRef.current) {
-      await subRef.current.reconnect();
-    }
-  }, []);
-
-  const applyOptimistic = useCallback((mutation: OptimisticMutation<T>) => {
-    subRef.current?.applyOptimistic(mutation);
-  }, []);
-
-  const confirm = useCallback((aggId: string, confirmedVersion: number) => {
-    subRef.current?.confirm(aggId, confirmedVersion);
-  }, []);
-
-  const reject = useCallback((mutationId: string) => {
-    subRef.current?.reject(mutationId);
-  }, []);
-
-  return {
-    ...snapshot,
-    reconnect,
-    applyOptimistic,
-    confirm,
-    reject,
-  };
+  return { ...snapshot, reconnect, applyOptimistic, confirm, reject };
 }
 
-export interface CommandState {
-  data: CommandResult | null;
-  error: Error | null;
-  isPending: boolean;
-  bookmark: string | null;
-}
-
-export interface UseCommandOptions {
-  onSuccess?: (result: CommandResult) => void;
-  onError?: (error: Error) => void;
-}
+export type UseCommandOptions = CommandControllerCallbacks;
 
 export interface UseCommandResult<TPayload = Record<string, unknown>> extends CommandState {
   execute: (command: Command<TPayload>) => Promise<CommandResult>;
   reset: () => void;
 }
-
-const INITIAL_COMMAND_STATE: CommandState = {
-  data: null,
-  error: null,
-  isPending: false,
-  bookmark: null,
-};
 
 /**
  * Executes Fabriq write commands and publishes state via `useSyncExternalStore`.
@@ -162,62 +108,24 @@ export function useCommand<TPayload = Record<string, unknown>>(
   client: FabriqClient,
   options?: UseCommandOptions,
 ): UseCommandResult<TPayload> {
-  const storeRef = useRef<ExternalStore<CommandState> | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = createExternalStore<CommandState>(INITIAL_COMMAND_STATE);
-  }
-  const store = storeRef.current;
   const optionsRef = useRef<UseCommandOptions | undefined>(options);
   optionsRef.current = options;
 
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
-
-  const execute = useCallback(
-    async (command: Command<TPayload>): Promise<CommandResult> => {
-      store.setState({
-        ...store.getSnapshot(),
-        isPending: true,
-        error: null,
-      });
-      try {
-        const result = await client.exec(command);
-        store.setState({
-          data: result,
-          error: null,
-          isPending: false,
-          bookmark: result.bookmark || client.bookmark,
-        });
-        optionsRef.current?.onSuccess?.(result);
-        return result;
-      } catch (err) {
-        const normalized = err instanceof Error ? err : new Error(String(err));
-        store.setState({
-          ...store.getSnapshot(),
-          error: normalized,
-          isPending: false,
-        });
-        optionsRef.current?.onError?.(normalized);
-        throw normalized;
-      }
-    },
-    [client, store],
+  const controller = useMemo(
+    () => createCommandController<TPayload>(client, () => optionsRef.current),
+    [client],
   );
 
-  const reset = useCallback(() => {
-    store.setState(INITIAL_COMMAND_STATE);
-  }, [store]);
+  const state = useSyncExternalStore(
+    controller.store.subscribe,
+    controller.store.getSnapshot,
+    controller.store.getServerSnapshot,
+  );
 
-  return {
-    ...state,
-    execute,
-    reset,
-  };
-}
+  const execute = useCallback((command: Command<TPayload>) => controller.execute(command), [controller]);
+  const reset = useCallback(() => controller.reset(), [controller]);
 
-export interface RecallState<T = Record<string, unknown>> {
-  data: ContextPack<T> | null;
-  error: Error | null;
-  isPending: boolean;
+  return { ...state, execute, reset };
 }
 
 export interface UseRecallOptions {
@@ -241,61 +149,28 @@ export function useRecall<T = Record<string, unknown>>(
   const requestRef = useRef<RecallRequest>(request);
   requestRef.current = request;
 
-  const storeRef = useRef<ExternalStore<RecallState<T>> | null>(null);
-  if (storeRef.current === null) {
-    storeRef.current = createExternalStore<RecallState<T>>({
-      data: null,
-      error: null,
-      isPending: false,
-    });
-  }
-  const store = storeRef.current;
-  const seqRef = useRef(0);
-
-  const refetch = useCallback(async (): Promise<ContextPack<T>> => {
-    const seq = ++seqRef.current;
-    store.setState({
-      ...store.getSnapshot(),
-      isPending: true,
-      error: null,
-    });
-    try {
-      const pack = await client.recall<T>(requestRef.current);
-      if (seq === seqRef.current) {
-        store.setState({
-          data: pack,
-          error: null,
-          isPending: false,
-        });
-      }
-      return pack;
-    } catch (err) {
-      const normalized = err instanceof Error ? err : new Error(String(err));
-      if (seq === seqRef.current) {
-        store.setState({
-          ...store.getSnapshot(),
-          error: normalized,
-          isPending: false,
-        });
-      }
-      throw normalized;
-    }
-  }, [client, store]);
+  const controller = useMemo(
+    () => createRecallController<T>(client, () => requestRef.current),
+    [client],
+  );
 
   useEffect(() => {
     if (!enabled || !requestRef.current.query) return;
-    void refetch().catch(() => {
+    void controller.refetch().catch(() => {
       // Error state is stored in the external store for subscribers.
     });
     return () => {
-      seqRef.current += 1;
+      controller.cancel();
     };
-  }, [enabled, requestKey, refetch]);
+  }, [enabled, requestKey, controller]);
 
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
+  const state = useSyncExternalStore(
+    controller.store.subscribe,
+    controller.store.getSnapshot,
+    controller.store.getServerSnapshot,
+  );
 
-  return {
-    ...state,
-    refetch,
-  };
+  const refetch = useCallback(() => controller.refetch(), [controller]);
+
+  return { ...state, refetch };
 }
