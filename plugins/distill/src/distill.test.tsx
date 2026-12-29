@@ -228,6 +228,41 @@ describe("DistillPage — Merkle diff pin and SemHash resolve", () => {
     await screen.findByText(/digest:1:scope:site:s1/i)
     await screen.findByText(/1 bit/i)
   })
+
+  it("loads a shadow lens and runs incremental reground deltas", async () => {
+    const { client, request } = makeClient((opts: RequestOpts) => {
+      if (opts.path.endsWith("/distill/map")) {
+        return { rootId: "digest:2:tenant", nodes: [{ id: "digest:2:tenant", level: 2, kind: "tenant", summary: "live root", contentHash: "h1", semHash: "0001" }] }
+      }
+      if (opts.path.endsWith("/distill/lenses/security/map")) {
+        return { rootId: "digest:2:tenant", nodes: [{ id: "digest:2:tenant", level: 2, kind: "tenant", summary: "security lens root", contentHash: "lh1", semHash: "0002" }] }
+      }
+      if (opts.path.endsWith("/distill/reground")) {
+        return {
+          changed: [],
+          deleted: [],
+          unchanged: 1,
+          tokens: 0,
+          omitted: 0,
+          nextCursor: "cur-2",
+          markdown: "## Context Delta (0 Changed, 0 Deleted, 1 Unchanged)",
+        }
+      }
+      return {}
+    })
+    renderDistill(client)
+
+    await screen.findAllByText("live root")
+
+    fireEvent.change(screen.getByLabelText(/shadow lens/i), { target: { value: "security" } })
+    fireEvent.click(screen.getByRole("button", { name: /load lens/i }))
+    await screen.findAllByText("security lens root")
+
+    fireEvent.click(screen.getByRole("button", { name: /run reground delta/i }))
+    await screen.findByTestId("distill-reground-card")
+    await screen.findByText(/Context Delta \(0 Changed, 0 Deleted, 1 Unchanged\)/)
+    expect(request.mock.calls.some((c: RequestOpts[]) => c[0]?.path.endsWith("/distill/reground"))).toBe(true)
+  })
 })
 
 void DistillPage

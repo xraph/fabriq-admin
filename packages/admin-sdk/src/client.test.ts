@@ -1359,3 +1359,49 @@ describe("FabriqClient — tenants", () => {
     expect(transport.lastRequest?.path).toBe("http://localhost:9000/connections")
   })
 })
+
+describe("FabriqClient — distill shadow lenses & reground", () => {
+  it("distillLensMap — GET /distill/lenses/:lens/map with optional query", async () => {
+    const transport = new FakeTransport()
+    transport.setRequestResponse({ rootId: "digest:2:tenant", nodes: [] })
+    const client = new FabriqClient({ baseUrl: "http://localhost:9000", transport })
+    const res = await client.distillLensMap("security", {
+      scope: "site-1",
+      knownHashes: { "digest:2:tenant": "h1" },
+    })
+    expect(res.rootId).toBe("digest:2:tenant")
+    expect(transport.lastRequest?.path).toBe("http://localhost:9000/distill/lenses/security/map")
+    expect(transport.lastRequest?.query).toEqual({
+      scope: "site-1",
+      knownHashes: JSON.stringify({ "digest:2:tenant": "h1" }),
+    })
+  })
+
+  it("distillLensNode — preserves colons in digest id", async () => {
+    const transport = new FakeTransport()
+    transport.setRequestResponse({ node: { id: "digest:2:tenant", level: 2 }, summary: "sec", children: [] })
+    const client = new FabriqClient({ baseUrl: "http://localhost:9000", transport })
+    const res = await client.distillLensNode("security", "digest:2:tenant")
+    expect(res.summary).toBe("sec")
+    expect(transport.lastRequest?.path).toBe("http://localhost:9000/distill/lenses/security/node/digest:2:tenant")
+  })
+
+  it("distillReground — POST /distill/reground", async () => {
+    const transport = new FakeTransport()
+    transport.setRequestResponse({
+      changed: [],
+      deleted: [],
+      unchanged: 3,
+      tokens: 0,
+      omitted: 0,
+      nextCursor: "cur-2",
+      markdown: "## Context Delta",
+    })
+    const client = new FabriqClient({ baseUrl: "http://localhost:9000", transport })
+    const res = await client.distillReground({ cursor: "cur-1", scope: "site-1", budget: 500 })
+    expect(transport.lastRequest?.method?.toUpperCase()).toBe("POST")
+    expect(transport.lastRequest?.path).toBe("http://localhost:9000/distill/reground")
+    expect(transport.lastRequest?.body).toEqual({ cursor: "cur-1", scope: "site-1", budget: 500 })
+    expect(res.nextCursor).toBe("cur-2")
+  })
+})

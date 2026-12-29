@@ -280,4 +280,21 @@ describe("RecallExplainPanel", () => {
     )
     expect(container.querySelector('[data-explain-score="graph"]')).toBeTruthy()
   })
+
+  it("forwards selected altitude (including foveated) in RecallExplainPanel", async () => {
+    const { client, request } = makeClient({ response: SAMPLE_EXPLAIN })
+    wrap(<RecallExplainPanel defaultQuery="pump" />, client)
+
+    fireEvent.change(screen.getByLabelText("Altitude"), { target: { value: "foveated" } })
+    fireEvent.click(screen.getByRole("button", { name: "Run explain recall" }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: "POST",
+          path: "http://test/recall",
+          body: expect.objectContaining({ query: "pump", explain: true, altitude: "foveated" }),
+        }),
+      ),
+    )
+  })
 })

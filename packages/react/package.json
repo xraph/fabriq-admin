@@ -18,6 +18,9 @@
   "dependencies": {
     "@fabriq-ai/client": "workspace:*"
   },
+  "devDependencies": {
+    "@types/react": "^19.0.0"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node --test test/store.test.ts test/hooks.test.ts",

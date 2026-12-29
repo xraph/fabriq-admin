@@ -205,6 +205,7 @@ export function RecallExplainPanel({
   const [budget, setBudget] = useState("2000")
   const [k, setK] = useState("10")
   const [hops, setHops] = useState("1")
+  const [altitude, setAltitude] = useState<NonNullable<RecallRequest["altitude"]>>("auto")
 
   const [pack, setPack] = useState<RecallExplainPack | null>(null)
   const [loading, setLoading] = useState(false)
@@ -234,6 +235,7 @@ export function RecallExplainPanel({
       const req: RecallRequest & { explain: boolean } = {
         query: q,
         explain: true,
+        ...(altitude !== "auto" ? { altitude } : {}),
         ...(entities.length > 0 ? { entities } : {}),
         ...(Number.isNaN(budgetN) || budgetN <= 0 ? {} : { budget: budgetN }),
         ...(Number.isNaN(kN) || kN <= 0 ? {} : { k: kN }),
@@ -323,6 +325,23 @@ export function RecallExplainPanel({
                   inputMode="numeric"
                   className="font-mono"
                 />
+              </div>
+              <div className="grid gap-1.5 sm:w-32">
+                <label htmlFor="explain-altitude" className="text-sm font-medium">
+                  Altitude
+                </label>
+                <select
+                  id="explain-altitude"
+                  value={altitude}
+                  onChange={(e) => setAltitude(e.target.value as NonNullable<RecallRequest["altitude"]>)}
+                  className="h-9 rounded-md border border-input bg-background px-2 text-xs font-mono"
+                >
+                  <option value="auto">auto</option>
+                  <option value="foveated">foveated</option>
+                  <option value="entity">entity</option>
+                  <option value="scope">scope</option>
+                  <option value="tenant">tenant</option>
+                </select>
               </div>
               <Button
                 type="button"

@@ -8,6 +8,7 @@ import {
   type DigestResolveResult,
   type DigestView,
   type DigestChild,
+  type DistillRegroundDelta,
 } from "@fabriq-ai/admin-sdk"
 import {
   Card,
@@ -17,12 +18,13 @@ import {
   CardContent,
   Badge,
   Button,
+  Input,
   Alert,
   AlertDescription,
   Skeleton,
   ScrollArea,
 } from "@fabriq-ai/ui"
-import { GitMerge, ChevronRight, ChevronDown, Copy, Pin, X, Sparkles } from "lucide-react"
+import { GitMerge, ChevronRight, ChevronDown, Copy, Pin, X, Sparkles, RefreshCw } from "lucide-react"
 
 // ---------------------------------------------------------------------------
 // Constants & helpers
@@ -97,15 +99,24 @@ function copyText(text?: string) {
 
 export function DistillPage() {
   const client = useFabriqClient()
+  const [lensInput, setLensInput] = useState("")
+  const [activeLens, setActiveLens] = useState("")
   const [pinnedHashes, setPinnedHashes] = useState<Record<string, string> | null>(null)
   const [resolvedHash, setResolvedHash] = useState<string | null>(null)
   const [resolveResult, setResolveResult] = useState<DigestResolveResult | null>(null)
   const [resolveLoading, setResolveLoading] = useState(false)
   const [resolveError, setResolveError] = useState<string | null>(null)
+  const [regroundCursor, setRegroundCursor] = useState<string | undefined>(undefined)
+  const [regroundDelta, setRegroundDelta] = useState<DistillRegroundDelta | null>(null)
+  const [regroundLoading, setRegroundLoading] = useState(false)
+  const [regroundError, setRegroundError] = useState<string | null>(null)
 
   const mapQuery = useFabriqQuery<DigestMap>(
-    ["distill-map", pinnedHashes],
-    (c) => c.distillMap(pinnedHashes ? { knownHashes: pinnedHashes } : undefined),
+    ["distill-map", activeLens, pinnedHashes],
+    (c) => {
+      const opts = pinnedHashes ? { knownHashes: pinnedHashes } : undefined
+      return activeLens ? c.distillLensMap(activeLens, opts) : c.distillMap(opts)
+    },
     { retry: false },
   )
 
@@ -145,6 +156,27 @@ export function DistillPage() {
     }
   }
 
+  async function handleReground() {
+    setRegroundError(null)
+    setRegroundLoading(true)
+    try {
+      const delta = await client.distillReground(
+        regroundCursor ? { cursor: regroundCursor } : {},
+      )
+      setRegroundDelta(delta)
+      if (delta.nextCursor) setRegroundCursor(delta.nextCursor)
+    } catch (err) {
+      setRegroundError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setRegroundLoading(false)
+    }
+  }
+
+  function handleApplyLens() {
+    setPinnedHashes(null)
+    setActiveLens(lensInput.trim())
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -154,13 +186,44 @@ export function DistillPage() {
             Distillation
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Browse the per-tenant digest Merkle tree — the rolled-up &ldquo;AI data
-            fabric&rdquo; of summaries over your data.
+            Browse the per-tenant digest Merkle tree and inspect shadow lenses or
+            incremental re-ground deltas.
           </p>
         </div>
-        {map && map.nodes.length > 0 && (
-          <div className="flex items-center gap-2">
-            {pinnedHashes ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Input
+              aria-label="Shadow lens"
+              placeholder="live tree (or lens name)"
+              value={lensInput}
+              onChange={(e) => setLensInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleApplyLens()
+              }}
+              className="h-8 w-44 font-mono text-xs"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={handleApplyLens}
+            >
+              Load Lens
+            </Button>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => void handleReground()}
+            disabled={regroundLoading}
+            className="gap-1.5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Run Reground Delta
+          </Button>
+          {map && map.nodes.length > 0 && (
+            pinnedHashes ? (
               <>
                 <Badge variant="secondary">
                   {unchangedCount} / {map.nodes.length} short-circuited
@@ -187,10 +250,46 @@ export function DistillPage() {
                 <Pin className="h-3.5 w-3.5" aria-hidden="true" />
                 Pin Merkle Snapshot
               </Button>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
+
+      {regroundError && (
+        <Alert variant="destructive">
+          <AlertDescription>{regroundError}</AlertDescription>
+        </Alert>
+      )}
+
+      {regroundDelta && (
+        <Card data-testid="distill-reground-card">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <div>
+              <CardTitle className="text-base">Reground Delta</CardTitle>
+              <CardDescription className="text-xs">
+                {regroundDelta.changed.length} changed, {regroundDelta.deleted.length} deleted, {regroundDelta.unchanged} unchanged ({regroundDelta.tokens} tok)
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label="Clear reground delta"
+              onClick={() => {
+                setRegroundDelta(null)
+                setRegroundCursor(undefined)
+              }}
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <pre className="whitespace-pre-wrap rounded-md border border-border bg-muted/40 p-3 font-mono text-xs">
+              {regroundDelta.markdown}
+            </pre>
+          </CardContent>
+        </Card>
+      )}
 
       {notConfigured ? (
         <NotConfiguredCard />
@@ -231,6 +330,7 @@ export function DistillPage() {
                   <DigestNodeRow
                     node={rootNode}
                     depth={0}
+                    lens={activeLens}
                     diffActive={pinnedHashes !== null}
                     onResolveSemHash={handleResolveSemHash}
                   />
@@ -320,11 +420,12 @@ interface DigestNodeRowProps {
     kind?: string
   }
   depth: number
+  lens: string
   diffActive: boolean
   onResolveSemHash: (hash: string) => void
 }
 
-function DigestNodeRow({ node, depth, diffActive, onResolveSemHash }: DigestNodeRowProps) {
+function DigestNodeRow({ node, depth, lens, diffActive, onResolveSemHash }: DigestNodeRowProps) {
   const [expanded, setExpanded] = useState(false)
 
   // A node MAY have children if its level is > 0 or it advertises childCount.
@@ -336,8 +437,8 @@ function DigestNodeRow({ node, depth, diffActive, onResolveSemHash }: DigestNode
     ((node.childCount ?? 0) > 0 || node.level > 0 || node.level === undefined)
 
   const view = useFabriqQuery<DigestView>(
-    ["distill-node", node.id],
-    (c) => c.distillNode(node.id),
+    ["distill-node", lens, node.id],
+    (c) => (lens ? c.distillLensNode(lens, node.id) : c.distillNode(node.id)),
     { enabled: expanded && canExpand, retry: false },
   )
 
@@ -460,6 +561,7 @@ function DigestNodeRow({ node, depth, diffActive, onResolveSemHash }: DigestNode
                 key={child.id}
                 node={childToNode(child, node.level)}
                 depth={depth + 1}
+                lens={lens}
                 diffActive={diffActive}
                 onResolveSemHash={onResolveSemHash}
               />

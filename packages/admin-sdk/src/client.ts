@@ -808,6 +808,30 @@ export interface DigestResolveResult {
   near: DigestResolveMatch[]
 }
 
+/** Input body for POST /distill/reground. */
+export interface DistillRegroundRequest {
+  cursor?: string
+  scope?: string
+  budget?: number
+}
+
+/** One changed digest node entry returned by POST /distill/reground. */
+export interface DistillDigestDelta {
+  node: DigestNode
+  summary?: string
+}
+
+/** Response payload for POST /distill/reground. */
+export interface DistillRegroundDelta {
+  changed: DistillDigestDelta[]
+  deleted: string[]
+  unchanged: number
+  tokens: number
+  omitted: number
+  nextCursor: string
+  markdown: string
+}
+
 // ---------------------------------------------------------------------------
 // Recall (agent-toolkit hybrid recall) types
 // ---------------------------------------------------------------------------
@@ -2038,6 +2062,41 @@ export class FabriqClient {
     return this.transport.request<DigestView>({
       method: "GET",
       path: `${this.baseUrl}/distill/node/${encodedId}`,
+    })
+  }
+
+  /** GET /distill/lenses/:lens/map — outline of a shadow distillation lens. */
+  distillLensMap(
+    lens: string,
+    opts?: { scope?: string; knownHashes?: Record<string, string> },
+  ): Promise<DigestMap> {
+    const query: Record<string, string> = {}
+    if (opts?.scope) query.scope = opts.scope
+    if (opts?.knownHashes && Object.keys(opts.knownHashes).length > 0) {
+      query.knownHashes = JSON.stringify(opts.knownHashes)
+    }
+    return this.transport.request<DigestMap>({
+      method: "GET",
+      path: `${this.baseUrl}/distill/lenses/${encodeURIComponent(lens)}/map`,
+      ...(Object.keys(query).length ? { query } : {}),
+    })
+  }
+
+  /** GET /distill/lenses/:lens/node/:id — drill into one shadow lens node. */
+  distillLensNode(lens: string, id: string): Promise<DigestView> {
+    const encodedId = id.split(":").map(encodeURIComponent).join(":")
+    return this.transport.request<DigestView>({
+      method: "GET",
+      path: `${this.baseUrl}/distill/lenses/${encodeURIComponent(lens)}/node/${encodedId}`,
+    })
+  }
+
+  /** POST /distill/reground — incremental Merkle-diff delta from a cursor. */
+  distillReground(req: DistillRegroundRequest = {}): Promise<DistillRegroundDelta> {
+    return this.transport.request<DistillRegroundDelta>({
+      method: "POST",
+      path: `${this.baseUrl}/distill/reground`,
+      body: req,
     })
   }
 

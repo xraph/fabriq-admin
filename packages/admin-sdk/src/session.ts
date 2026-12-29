@@ -8,9 +8,14 @@
 
 const SESSION_STORAGE_KEY = "fabriq.session"
 
-/** True when a usable `localStorage` global is present (guards SSR). */
+/** True when a usable `localStorage` global is present (guards SSR and partial Node globals). */
 function hasLocalStorage(): boolean {
-  return typeof localStorage !== "undefined"
+  return (
+    typeof localStorage !== "undefined" &&
+    typeof localStorage?.getItem === "function" &&
+    typeof localStorage?.setItem === "function" &&
+    typeof localStorage?.removeItem === "function"
+  )
 }
 
 /** Reads the stored session token, or null when absent (or under SSR). */
