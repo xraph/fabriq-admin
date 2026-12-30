@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "pnpm -r build",
-    "test": "vitest run",
+    "test": "vitest run && pnpm --filter @fabriq-ai/client test && pnpm --filter @fabriq-ai/react test",
     "fmt": "pnpm run format",
     "dev": "pnpm --filter @fabriq-ai/host dev"
   },
