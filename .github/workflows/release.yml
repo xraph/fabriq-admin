@@ -83,13 +83,16 @@ jobs:
     uses: xraph/workflows/.github/workflows/npm-publish.yml@v1
     with:
       package-manager: pnpm
-      # Every publishable package under packages/* and plugins/* (25), with
+      # Every publishable package under packages/* and plugins/* (28), with
       # dependencies first. Derived by topologically sorting each package.json's
-      # dependencies and peerDependencies on other @fabriq-ai packages: ui, then
-      # admin-sdk (which needs ui), then the plugins (which need both),
-      # alphabetically. Add a new package here, after anything it depends on.
+      # dependencies and peerDependencies on other @fabriq-ai packages: client,
+      # react (which needs client), ui, then admin-sdk (which needs ui), then
+      # the plugins (which need both), alphabetically. Add a new package here,
+      # after anything it depends on.
       packages: |-
         [
+          "packages/client",
+          "packages/react",
           "packages/ui",
           "packages/admin-sdk",
           "plugins/analytics",
@@ -103,6 +106,7 @@ jobs:
           "plugins/events",
           "plugins/files",
           "plugins/graph",
+          "plugins/lineage",
           "plugins/live",
           "plugins/migrations",
           "plugins/overview",
